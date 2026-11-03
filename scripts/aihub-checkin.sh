@@ -124,7 +124,9 @@ done
 
 # ---------- 3. CDP 接管取 Turnstile token ----------
 echo "--- 获取 Turnstile token"
-if ! CDP_PORT="$CDP_PORT" TS_FILE="$TS_FILE" AIHUB_SITE="$SITE" timeout 120 node "$NODE_SCRIPT"; then
+# 外层 timeout 必须大于内层等待窗口（node 脚本 180s），否则内层刚放宽就被外层杀掉，
+# 表现为「等待中 180s」后面的进程被 SIGTERM，日志里看不到任何诊断。
+if ! CDP_PORT="$CDP_PORT" TS_FILE="$TS_FILE" AIHUB_SITE="$SITE" timeout 240 node "$NODE_SCRIPT"; then
   echo "❌ 未能获取 Turnstile token"
   exit 1
 fi

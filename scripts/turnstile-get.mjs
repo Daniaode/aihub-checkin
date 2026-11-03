@@ -69,26 +69,39 @@ const readToken = () => page.evaluate(() => {
   return el ? (el.value || '') : '';
 }).catch(() => '');
 
+// 轮询等待 token。干净 Chrome 通常 12–40s 完成，但 Turnstile 侧偶发变慢
+// （2026-11-03 实测：前五天 12–33s，当日一次冲到 75s 以上才出）。窗口给足
+// 180s、轮询 2s：宁可多等，也不要因为差一个轮询周期丢掉整天签到。
 let token = '', waited = 0;
-while (waited < 75) {
+const WAIT_MAX = 180;   // 总等待上限（秒）
+const POLL_STEP = 2;    // 每轮轮询间隔（秒）
+while (waited < WAIT_MAX) {
   token = await readToken();
   if (token) break;
-  await page.waitForTimeout(3000);
-  waited += 3;
+  await page.waitForTimeout(POLL_STEP * 1000);
+  waited += POLL_STEP;
   if (waited % 15 === 0) {
     const n = await page.evaluate(() => document.querySelectorAll('iframe').length).catch(() => -1);
     console.log(`  等待中 ${waited}s (iframe=${n})`);
   }
 }
 
+// 循环超时后再读一次：token 很可能就在退出循环后那一两秒才写进 input。
+// 2026-11-03 事故：循环里最后一次读空，紧接着诊断却读到完整 600+ 字符 token，
+// 结果被直接丢弃 exit 1。Turnstile token 有效期约 5 分钟，拿到就该用。
 if (!token) {
-  console.log('❌ 75s 内未取得 Turnstile token');
+  console.log(`❌ ${WAIT_MAX}s 内未取得 Turnstile token`);
   const diag = await page.evaluate(() => {
     const el = document.querySelector('input[name="cf-turnstile-response"]');
-    return { has: !!el, iframes: document.querySelectorAll('iframe').length };
+    return { has: !!el, val: el ? el.value : null, iframes: document.querySelectorAll('iframe').length };
   }).catch(() => ({}));
-  console.log('  诊断: ' + JSON.stringify(diag));
-  process.exit(1);
+  if (diag && diag.val) {
+    token = String(diag.val);
+    console.log(`  ⚠️ 超时后补读到 token (len=${token.length})，直接使用`);
+  } else {
+    console.log('  诊断: ' + JSON.stringify(diag));
+    process.exit(1);
+  }
 }
 
 fs.writeFileSync(OUT, token, { mode: 0o600 });
